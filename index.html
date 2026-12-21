@@ -1,0 +1,138 @@
+
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PC LIVE SCREEN SHARE</title>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;display:flex;align-items:center;
+ justify-content:center;background:#101827;color:white;
+ font-family:Arial,sans-serif;padding:20px
+}
+.card{
+ width:100%;max-width:420px;background:#1b2940;
+ padding:28px;border-radius:20px;text-align:center;
+ box-shadow:0 12px 35px #0006
+}
+h2{margin-top:5px}
+p{color:#bdc9dc;line-height:1.6}
+input,button{
+ width:100%;padding:15px;margin-top:14px;
+ border:0;border-radius:10px;font-size:16px
+}
+input{background:#fff;color:#111}
+button{background:#3478f6;color:white;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+#stop{background:#dc3545}
+#status{margin-top:20px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="card">
+ <h2>🖥️ PC LIVE SCREEN SHARE</h2>
+ <p>আপনার PC-তে নিরাপদে স্ক্রিন শেয়ার করার অনুরোধ পাঠান।</p>
+
+ <input id="pairCode" type="password"
+ placeholder="আপনার গোপন Pair Code লিখুন">
+
+ <button id="connect">CONNECT</button>
+ <button id="start" disabled>START SCREEN SHARE</button>
+ <button id="stop" disabled>STOP SCREEN SHARE</button>
+
+ <p id="status">সার্ভারের সঙ্গে সংযোগ করুন।</p>
+</div>
+
+<script>
+const SERVER_URL='https://pc-live-screen-share.onrender.com';
+const codeInput=document.getElementById('pairCode');
+const connectBtn=document.getElementById('connect');
+const startBtn=document.getElementById('start');
+const stopBtn=document.getElementById('stop');
+const statusText=document.getElementById('status');
+
+let socket=null;
+let registered=false;
+
+connectBtn.onclick=()=>{
+ const code=codeInput.value.trim();
+ if(code.length<8){
+  statusText.textContent='সঠিক Pair Code লিখুন।';
+  return;
+ }
+
+ if(socket) socket.disconnect();
+
+ statusText.textContent='সার্ভারে সংযোগ হচ্ছে...';
+
+ socket=io(SERVER_URL);
+
+ socket.on('connect',()=>{
+  socket.emit('register',{role:'phone',code});
+ });
+
+ socket.on('registered',(result)=>{
+  if(result.ok){
+   registered=true;
+   statusText.textContent='PC সার্ভারে যুক্ত হয়েছে। START চাপুন।';
+   startBtn.disabled=false;
+   connectBtn.disabled=true;
+   codeInput.disabled=true;
+  }
+ });
+
+ socket.on('connect_error',()=>{
+  statusText.textContent='সার্ভারে সংযোগ করা যায়নি।';
+ });
+
+ socket.on('disconnect',()=>{
+  registered=false;
+  startBtn.disabled=true;
+  stopBtn.disabled=true;
+  connectBtn.disabled=false;
+  codeInput.disabled=false;
+  statusText.textContent='সংযোগ বিচ্ছিন্ন হয়েছে।';
+ });
+
+ socket.on('request-status',(data)=>{
+  statusText.textContent=data.message;
+ });
+
+ socket.on('share-approved',()=>{
+  statusText.textContent='PC থেকে অনুমতি দেওয়া হয়েছে।';
+ });
+
+ socket.on('share-denied',()=>{
+  statusText.textContent='PC থেকে অনুরোধ গ্রহণ করা হয়নি।';
+ });
+
+ socket.on('share-stopped',()=>{
+  statusText.textContent='স্ক্রিন শেয়ার বন্ধ হয়েছে।';
+  stopBtn.disabled=true;
+  startBtn.disabled=false;
+ });
+};
+
+startBtn.onclick=()=>{
+ if(!registered||!socket)return;
+
+ socket.emit('share-request',{device:'Phone'});
+ statusText.textContent='PC-তে অনুমতির অনুরোধ পাঠানো হয়েছে...';
+ startBtn.disabled=true;
+ stopBtn.disabled=false;
+};
+
+stopBtn.onclick=()=>{
+ if(!socket)return;
+
+ socket.emit('share-stopped');
+ statusText.textContent='অনুরোধ বন্ধ করা হয়েছে।';
+ stopBtn.disabled=true;
+ startBtn.disabled=false;
+};
+</script>
+</body>
+</html>
