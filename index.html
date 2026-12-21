@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PC LIVE SCREEN SHARE</title>
 <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+
 <style>
 *{box-sizing:border-box}
 body{
@@ -29,8 +30,13 @@ button{background:#3478f6;color:white;font-weight:bold;cursor:pointer}
 button:disabled{opacity:.45;cursor:not-allowed}
 #stop{background:#dc3545}
 #status{margin-top:20px;font-size:14px}
+video{
+ width:100%;margin-top:18px;background:#000;
+ border-radius:12px;display:none
+}
 </style>
 </head>
+
 <body>
 <div class="card">
  <h2>🖥️ PC LIVE SCREEN SHARE</h2>
@@ -43,28 +49,103 @@ button:disabled{opacity:.45;cursor:not-allowed}
  <button id="start" disabled>START SCREEN SHARE</button>
  <button id="stop" disabled>STOP SCREEN SHARE</button>
 
+ <video id="remoteVideo" autoplay playsinline controls></video>
+
  <p id="status">সার্ভারের সঙ্গে সংযোগ করুন।</p>
 </div>
 
 <script>
 const SERVER_URL='https://pc-live-screen-share.onrender.com';
+
 const codeInput=document.getElementById('pairCode');
 const connectBtn=document.getElementById('connect');
 const startBtn=document.getElementById('start');
 const stopBtn=document.getElementById('stop');
 const statusText=document.getElementById('status');
+const remoteVideo=document.getElementById('remoteVideo');
 
 let socket=null;
 let registered=false;
+let desktopId=null;
+let peerConnection=null;
+let pendingCandidates=[];
+let stopped=false;
+
+const rtcConfig={
+ iceServers:[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'}
+ ]
+};
+
+function closeConnection(){
+ stopped=true;
+
+ if(peerConnection){
+  peerConnection.close();
+  peerConnection=null;
+ }
+
+ pendingCandidates=[];
+ remoteVideo.srcObject=null;
+ remoteVideo.style.display='none';
+ stopBtn.disabled=true;
+}
+
+function sendSignal(signal){
+ if(!socket||!desktopId||!socket.connected)return;
+
+ socket.emit('webrtc-signal',{
+  target:desktopId,
+  signal
+ });
+}
+
+async function createPeerConnection(){
+ closeConnection();
+ stopped=false;
+
+ peerConnection=new RTCPeerConnection(rtcConfig);
+
+ peerConnection.onicecandidate=(event)=>{
+  if(event.candidate){
+   sendSignal({candidate:event.candidate.toJSON()});
+  }
+ };
+
+ peerConnection.ontrack=(event)=>{
+  remoteVideo.srcObject=event.streams[0];
+  remoteVideo.style.display='block';
+  remoteVideo.play().catch(()=>{});
+  statusText.textContent='PC-এর লাইভ স্ক্রিন দেখা যাচ্ছে।';
+ };
+
+ peerConnection.onconnectionstatechange=()=>{
+  if(!peerConnection)return;
+
+  if(peerConnection.connectionState==='connected'){
+   statusText.textContent='PC-এর সঙ্গে সংযোগ হয়েছে।';
+  }
+
+  if(peerConnection.connectionState==='failed'){
+   statusText.textContent='সংযোগ ব্যর্থ হয়েছে।';
+  }
+
+  if(peerConnection.connectionState==='disconnected'){
+   statusText.textContent='PC-এর সংযোগ বিচ্ছিন্ন হয়েছে।';
+  }
+ };
+}
 
 connectBtn.onclick=()=>{
  const code=codeInput.value.trim();
+
  if(code.length<8){
   statusText.textContent='সঠিক Pair Code লিখুন।';
   return;
  }
 
- if(socket) socket.disconnect();
+ if(socket)socket.disconnect();
 
  statusText.textContent='সার্ভারে সংযোগ হচ্ছে...';
 
@@ -90,8 +171,9 @@ connectBtn.onclick=()=>{
 
  socket.on('disconnect',()=>{
   registered=false;
+  desktopId=null;
+  closeConnection();
   startBtn.disabled=true;
-  stopBtn.disabled=true;
   connectBtn.disabled=false;
   codeInput.disabled=false;
   statusText.textContent='সংযোগ বিচ্ছিন্ন হয়েছে।';
@@ -101,18 +183,69 @@ connectBtn.onclick=()=>{
   statusText.textContent=data.message;
  });
 
- socket.on('share-approved',()=>{
-  statusText.textContent='PC থেকে অনুমতি দেওয়া হয়েছে।';
+ socket.on('share-approved',async(data)=>{
+  desktopId=data.desktopId;
+  statusText.textContent='PC থেকে অনুমতি দেওয়া হয়েছে। সংযোগ তৈরি হচ্ছে...';
+
+  await createPeerConnection();
  });
 
  socket.on('share-denied',()=>{
   statusText.textContent='PC থেকে অনুরোধ গ্রহণ করা হয়নি।';
+  startBtn.disabled=false;
+  stopBtn.disabled=true;
+ });
+
+ socket.on('webrtc-signal',async(data)=>{
+  if(!peerConnection||!data||!data.signal)return;
+
+  try{
+   const signal=data.signal;
+
+   if(signal.type==='offer'){
+    await peerConnection.setRemoteDescription(signal);
+
+    for(const candidate of pendingCandidates){
+     await peerConnection.addIceCandidate(candidate);
+    }
+    pendingCandidates=[];
+
+    const answer=await peerConnection.createAnswer();
+    await peerConnection.setLocalDescription(answer);
+
+    sendSignal({
+     type:answer.type,
+     sdp:answer.sdp
+    });
+   }
+
+   if(signal.candidate){
+    const candidate=new RTCIceCandidate(signal.candidate);
+
+    if(peerConnection.remoteDescription){
+     await peerConnection.addIceCandidate(candidate);
+    }else{
+     pendingCandidates.push(candidate);
+    }
+   }
+
+  }catch(error){
+   console.error('WebRTC error:',error);
+   statusText.textContent='ভিডিও সংযোগে সমস্যা হয়েছে।';
+  }
  });
 
  socket.on('share-stopped',()=>{
-  statusText.textContent='স্ক্রিন শেয়ার বন্ধ হয়েছে।';
-  stopBtn.disabled=true;
+  closeConnection();
+  desktopId=null;
   startBtn.disabled=false;
+  statusText.textContent='স্ক্রিন শেয়ার বন্ধ হয়েছে।';
+ });
+
+ socket.on('phone-left',()=>{
+  closeConnection();
+  desktopId=null;
+  statusText.textContent='সংযোগ বন্ধ হয়েছে।';
  });
 };
 
@@ -129,9 +262,10 @@ stopBtn.onclick=()=>{
  if(!socket)return;
 
  socket.emit('share-stopped');
- statusText.textContent='অনুরোধ বন্ধ করা হয়েছে।';
- stopBtn.disabled=true;
+ closeConnection();
+ desktopId=null;
  startBtn.disabled=false;
+ statusText.textContent='স্ক্রিন শেয়ার বন্ধ করা হয়েছে।';
 };
 </script>
 </body>
