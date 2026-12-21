@@ -1,5 +1,7 @@
+
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -27,16 +29,19 @@ let desktopSocket = null;
 const pendingRequests = new Map();
 const approvedPairs = new Map();
 
+// ফোনের ওয়েবসাইট দেখানো
 app.get('/', (_req, res) => {
-    res.send('PC LIVE SCREEN SHARE server is running.');
+    res.sendFile(path.join(__dirname, 'index.html'));
 });
 
+// সার্ভার স্বাস্থ্য পরীক্ষা
 app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
 });
 
 io.on('connection', (socket) => {
 
+    // PC অথবা ফোন সংযোগ
     socket.on('register', ({ role, code } = {}) => {
         if (code !== PAIR_CODE) {
             socket.disconnect(true);
@@ -64,6 +69,7 @@ io.on('connection', (socket) => {
         socket.disconnect(true);
     });
 
+    // ফোন থেকে স্ক্রিন শেয়ারের অনুরোধ
     socket.on('share-request', (details = {}) => {
         if (socket.data.role !== 'phone') return;
 
@@ -90,6 +96,7 @@ io.on('connection', (socket) => {
         });
     });
 
+    // PC থেকে অনুমতি গ্রহণ বা প্রত্যাখ্যান
     socket.on('share-request-response', ({ requestId, accepted } = {}) => {
         if (socket.data.role !== 'desktop') return;
 
@@ -107,6 +114,7 @@ io.on('connection', (socket) => {
         }
     });
 
+    // WebRTC সিগন্যাল আদান-প্রদান
     socket.on('webrtc-signal', ({ target, signal } = {}) => {
         if (!target || !signal) return;
 
@@ -130,6 +138,7 @@ io.on('connection', (socket) => {
         }
     });
 
+    // শেয়ার বন্ধ করার অনুরোধ
     socket.on('share-stopped', () => {
         if (socket.data.role === 'desktop') {
             for (const [phoneId, desktopId] of approvedPairs) {
@@ -151,6 +160,7 @@ io.on('connection', (socket) => {
         }
     });
 
+    // সংযোগ বিচ্ছিন্ন হলে পরিষ্কার করা
     socket.on('disconnect', () => {
         if (desktopSocket === socket) {
             desktopSocket = null;
