@@ -29,19 +29,17 @@ let desktopSocket = null;
 const pendingRequests = new Map();
 const approvedPairs = new Map();
 
-// ফোনের ওয়েবসাইট দেখানো
 app.get('/', (_req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-// সার্ভার স্বাস্থ্য পরীক্ষা
 app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
 });
 
 io.on('connection', (socket) => {
 
-    // PC অথবা ফোন সংযোগ
+    // PC অথবা ফোন রেজিস্ট্রেশন
     socket.on('register', ({ role, code } = {}) => {
         if (code !== PAIR_CODE) {
             socket.disconnect(true);
@@ -56,6 +54,7 @@ io.on('connection', (socket) => {
 
             desktopSocket = socket;
             socket.data.role = 'desktop';
+
             socket.emit('registered', { ok: true });
             return;
         }
@@ -96,7 +95,7 @@ io.on('connection', (socket) => {
         });
     });
 
-    // PC থেকে অনুমতি গ্রহণ বা প্রত্যাখ্যান
+    // PC থেকে অনুমতি দেওয়া বা প্রত্যাখ্যান
     socket.on('share-request-response', ({ requestId, accepted } = {}) => {
         if (socket.data.role !== 'desktop') return;
 
@@ -108,7 +107,15 @@ io.on('connection', (socket) => {
 
         if (accepted === true) {
             approvedPairs.set(phoneId, socket.id);
-            io.to(phoneId).emit('share-approved');
+
+            io.to(phoneId).emit('share-approved', {
+                desktopId: socket.id
+            });
+
+            socket.emit('share-approved', {
+                phoneId
+            });
+
         } else {
             io.to(phoneId).emit('share-denied');
         }
@@ -138,7 +145,7 @@ io.on('connection', (socket) => {
         }
     });
 
-    // শেয়ার বন্ধ করার অনুরোধ
+    // শেয়ার বন্ধ
     socket.on('share-stopped', () => {
         if (socket.data.role === 'desktop') {
             for (const [phoneId, desktopId] of approvedPairs) {
@@ -160,7 +167,7 @@ io.on('connection', (socket) => {
         }
     });
 
-    // সংযোগ বিচ্ছিন্ন হলে পরিষ্কার করা
+    // সংযোগ বিচ্ছিন্ন হলে পরিষ্কার
     socket.on('disconnect', () => {
         if (desktopSocket === socket) {
             desktopSocket = null;
